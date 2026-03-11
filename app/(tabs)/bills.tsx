@@ -9,18 +9,42 @@ import { format, isThisWeek } from 'date-fns';
 import type { BillFrequency, TransactionCategory } from '@/types';
 import { Select } from '@/components/Select';
 
-function BillForm({ onClose }: { onClose: () => void }) {
-  const { addBill } = useBudgetStore();
-  const [name, setName]     = useState('');
-  const [amount, setAmount] = useState('');
-  const [lastPaid, setLastPaid] = useState(new Date().toISOString().split('T')[0]);
-  const [freq, setFreq]     = useState<BillFrequency>('monthly');
-  const [cat, setCat]       = useState<TransactionCategory>('Utilities');
+type LinkType = 'none' | 'credit-card' | 'account';
+
+function BillForm({ bill, onClose }: { bill?: ReturnType<typeof useBudgetStore.getState>['bills'][0]; onClose: () => void }) {
+  const { addBill, updateBill, creditCards, accounts } = useBudgetStore();
+  const [name, setName]     = useState(bill?.name ?? '');
+  const [amount, setAmount] = useState(bill ? String(bill.amount) : '');
+  const [lastPaid, setLastPaid] = useState(bill ? bill.lastPaidDate.split('T')[0] : new Date().toISOString().split('T')[0]);
+  const [freq, setFreq]     = useState<BillFrequency>(bill?.frequency ?? 'monthly');
+  const [cat, setCat]       = useState<TransactionCategory>(bill?.category ?? 'Utilities');
+
+  const initialLink: LinkType = bill?.cardId ? 'credit-card' : bill?.accountId ? 'account' : 'none';
+  const [linkType, setLinkType] = useState<LinkType>(initialLink);
+  const [cardId, setCardId]   = useState(bill?.cardId ?? '');
+  const [accId, setAccId]     = useState(bill?.accountId ?? '');
+
+  const linkOptions = [
+    { value: 'none', label: 'No account linked' },
+    ...(creditCards.length > 0 ? [{ value: 'credit-card', label: 'Credit Card' }] : []),
+    ...(accounts.length > 0 ? [{ value: 'account', label: 'Debit Account' }] : []),
+  ];
 
   function save() {
     const amt = parseFloat(amount);
     if (!name || isNaN(amt) || amt <= 0) { Alert.alert('Error', 'Fill in all required fields'); return; }
-    addBill({ name, amount: amt, lastPaidDate: new Date(lastPaid).toISOString(), frequency: freq, category: cat });
+    const payload = {
+      name, amount: amt,
+      lastPaidDate: new Date(lastPaid).toISOString(),
+      frequency: freq, category: cat,
+      cardId: linkType === 'credit-card' && cardId ? cardId : undefined,
+      accountId: linkType === 'account' && accId ? accId : undefined,
+    };
+    if (bill) {
+      updateBill(bill.id, payload);
+    } else {
+      addBill(payload);
+    }
     onClose();
   }
 
@@ -42,8 +66,22 @@ function BillForm({ onClose }: { onClose: () => void }) {
         <View style={styles.formRow}><Text style={styles.label}>Category</Text>
           <Select options={CATEGORIES.map((c) => ({ value: c, label: c }))} value={cat} onChange={(v) => setCat(v as TransactionCategory)} />
         </View>
+        <View style={styles.formRow}><Text style={styles.label}>Charge to Account (optional)</Text>
+          <Select options={linkOptions} value={linkType} onChange={(v) => { setLinkType(v as LinkType); setCardId(''); setAccId(''); }} />
+          <Text style={styles.hint}>When marked paid, an expense will be added to the linked account.</Text>
+        </View>
+        {linkType === 'credit-card' && creditCards.length > 0 && (
+          <View style={styles.formRow}><Text style={styles.label}>Select Credit Card</Text>
+            <Select options={creditCards.map((c) => ({ value: c.id, label: c.name }))} value={cardId} onChange={setCardId} placeholder="Choose a card" />
+          </View>
+        )}
+        {linkType === 'account' && accounts.length > 0 && (
+          <View style={styles.formRow}><Text style={styles.label}>Select Account</Text>
+            <Select options={accounts.map((a) => ({ value: a.id, label: a.name }))} value={accId} onChange={setAccId} placeholder="Choose an account" />
+          </View>
+        )}
         <TouchableOpacity style={styles.btn} onPress={save}>
-          <Text style={styles.btnText}>Add Bill</Text>
+          <Text style={styles.btnText}>{bill ? 'Save Changes' : 'Add Bill'}</Text>
         </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -60,6 +98,7 @@ export default function BillsScreen() {
   const { bills, markBillAsPaid, removeBill } = useBudgetStore();
   const insets = useSafeAreaInsets();
   const [adding, setAdding] = useState(false);
+  const [editingBill, setEditingBill] = useState<(typeof bills)[0] | null>(null);
 
   const sorted = [...bills].sort((a, b) => getNextDueDate(a).getTime() - getNextDueDate(b).getTime());
   const thisWeek = sorted.filter((b) => isThisWeek(getNextDueDate(b), { weekStartsOn: 1 }));
@@ -75,6 +114,7 @@ export default function BillsScreen() {
     const nextDue = getNextDueDate(bill);
     const days = getDaysUntilDue(bill);
     const uc = urgencyColor(days);
+    const hasLink = !!(bill.cardId || bill.accountId);
     return (
       <View key={bill.id} style={[styles.billCard, days <= 3 && styles.billCardUrgent]}>
         <View style={[styles.urgencyBar, { backgroundColor: uc }]} />
@@ -84,6 +124,11 @@ export default function BillsScreen() {
               <Text style={styles.billName}>{bill.name}</Text>
               <Text style={styles.billMeta}>{bill.category} · Due {format(nextDue, 'EEE, MMM d')}</Text>
               <Text style={styles.billMeta}>Last paid: {formatDate(bill.lastPaidDate)}</Text>
+              {hasLink && (
+                <Text style={[styles.billMeta, { color: colors.primary }]}>
+                  {bill.cardId ? '💳 Linked to card' : '🏦 Linked to account'}
+                </Text>
+              )}
             </View>
             <View style={{ alignItems: 'flex-end', gap: 6 }}>
               <Text style={styles.billAmount}>{formatCurrency(bill.amount)}</Text>
@@ -97,11 +142,18 @@ export default function BillsScreen() {
           <View style={styles.billActions}>
             <TouchableOpacity style={styles.paidBtn} onPress={() => markBillAsPaid(bill.id)}>
               <Ionicons name="checkmark-circle" size={14} color={colors.emerald} />
-              <Text style={[styles.paidText, { color: colors.emerald }]}>Mark Paid</Text>
+              <Text style={[styles.paidText, { color: colors.emerald }]}>
+                {hasLink ? 'Paid (auto-expense)' : 'Mark Paid'}
+              </Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => Alert.alert('Delete Bill', `Delete "${bill.name}"?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => removeBill(bill.id) }])}>
-              <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <TouchableOpacity onPress={() => setEditingBill(bill)}>
+                <Ionicons name="pencil-outline" size={18} color={colors.primary} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => Alert.alert('Delete Bill', `Delete "${bill.name}"?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => removeBill(bill.id) }])}>
+                <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </View>
@@ -147,12 +199,22 @@ export default function BillsScreen() {
         )}
       </ScrollView>
 
+      {/* Add Bill Modal */}
       <Modal visible={adding} animationType="slide" presentationStyle="pageSheet">
         <View style={styles.modalHeader}>
           <Text style={styles.modalTitle}>Add Recurring Bill</Text>
           <TouchableOpacity onPress={() => setAdding(false)}><Ionicons name="close" size={24} color={colors.text} /></TouchableOpacity>
         </View>
         <BillForm onClose={() => setAdding(false)} />
+      </Modal>
+
+      {/* Edit Bill Modal */}
+      <Modal visible={!!editingBill} animationType="slide" presentationStyle="pageSheet">
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Edit Bill</Text>
+          <TouchableOpacity onPress={() => setEditingBill(null)}><Ionicons name="close" size={24} color={colors.text} /></TouchableOpacity>
+        </View>
+        {editingBill && <BillForm bill={editingBill} onClose={() => setEditingBill(null)} />}
       </Modal>
     </View>
   );
@@ -183,6 +245,7 @@ const styles = StyleSheet.create({
   formScroll: { padding: spacing.lg, paddingBottom: 40 },
   formRow: { marginBottom: spacing.md },
   label: { fontSize: font.sm, fontWeight: '600', color: colors.textMuted, marginBottom: 6 },
+  hint: { fontSize: 11, color: colors.textMuted, marginTop: 4 },
   input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, fontSize: font.base, color: colors.text, backgroundColor: colors.surface },
   btn: { backgroundColor: colors.primary, borderRadius: radius.md, padding: 14, alignItems: 'center', marginTop: spacing.sm },
   btnText: { color: '#fff', fontWeight: '700', fontSize: font.base },

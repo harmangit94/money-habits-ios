@@ -54,6 +54,7 @@ export default function Dashboard() {
             { label: 'Bills This Month', value: String(billsDueMonth.length), icon: 'calendar', color: colors.orange, bg: '#ffedd5' },
             { label: 'Cash Flow', value: formatCurrency(Math.abs(cashFlow)), icon: 'swap-vertical', color: cashFlow >= 0 ? colors.blue : colors.rose, bg: cashFlow >= 0 ? '#dbeafe' : '#ffe4e6' },
             { label: 'Credit Available', value: formatCurrency(totalAvailable), icon: 'card', color: colors.primary, bg: '#e0e7ff' },
+            { label: 'Total Savings', value: formatCurrency(totalAccountBalance), icon: 'wallet', color: '#7c3aed', bg: '#ede9fe' },
           ].map((item) => (
             <View key={item.label} style={styles.summaryCard}>
               <View style={[styles.summaryIcon, { backgroundColor: item.bg }]}>

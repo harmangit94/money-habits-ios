@@ -8,6 +8,132 @@ import { colors, spacing, radius, font } from '@/lib/theme';
 import type { TransactionCategory, Transaction } from '@/types';
 import { Select } from '@/components/Select';
 
+const VALID_CATS = new Set<string>(CATEGORIES);
+
+function parseCsvText(text: string): { valid: Omit<Transaction, 'id'>[]; errors: string[] } {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const start = lines[0]?.toLowerCase().includes('date') ? 1 : 0;
+  const valid: Omit<Transaction, 'id'>[] = [];
+  const errors: string[] = [];
+
+  lines.slice(start).forEach((line, i) => {
+    const cols = line.split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+    const [date, description, amountStr, category, type] = cols;
+    const rowNum = start + i + 1;
+    const rowErrors: string[] = [];
+
+    const parsedDate = new Date(date);
+    if (!date || isNaN(parsedDate.getTime())) rowErrors.push('invalid date');
+    const amount = parseFloat(amountStr);
+    if (isNaN(amount) || amount <= 0) rowErrors.push('invalid amount');
+    if (!VALID_CATS.has(category)) rowErrors.push(`unknown category`);
+    const t = type?.toLowerCase();
+    if (t !== 'expense' && t !== 'deposit') rowErrors.push('type must be expense or deposit');
+
+    if (rowErrors.length > 0) {
+      errors.push(`Row ${rowNum}: ${rowErrors.join(', ')}`);
+    } else {
+      valid.push({
+        amount, description,
+        date: parsedDate.toISOString(),
+        category: category as TransactionCategory,
+        type: t as 'expense' | 'deposit',
+      });
+    }
+  });
+
+  return { valid, errors };
+}
+
+function CsvImportModal({ onClose }: { onClose: () => void }) {
+  const { addTransaction } = useBudgetStore();
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState<ReturnType<typeof parseCsvText> | null>(null);
+
+  function handlePreview() {
+    if (!text.trim()) { Alert.alert('Error', 'Paste some CSV data first'); return; }
+    setPreview(parseCsvText(text));
+  }
+
+  function handleImport() {
+    if (!preview) return;
+    preview.valid.forEach((tx) => addTransaction(tx));
+    Alert.alert('Done', `Imported ${preview.valid.length} transaction${preview.valid.length !== 1 ? 's' : ''}`);
+    onClose();
+  }
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+        <Text style={csvStyles.hint}>Format: <Text style={{ fontWeight: '700' }}>date, description, amount, category, type</Text></Text>
+        <Text style={csvStyles.hint}>Categories: {CATEGORIES.join(', ')}</Text>
+        <Text style={[csvStyles.hint, { marginBottom: spacing.md }]}>Type: expense or deposit</Text>
+
+        <Text style={csvStyles.label}>Paste CSV</Text>
+        <TextInput
+          style={csvStyles.textArea}
+          multiline
+          numberOfLines={8}
+          value={text}
+          onChangeText={setText}
+          placeholder={"date,description,amount,category,type\n2024-01-15,Netflix,15.99,Entertainment,expense"}
+          placeholderTextColor={colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+
+        {!preview ? (
+          <TouchableOpacity style={csvStyles.btn} onPress={handlePreview}>
+            <Text style={csvStyles.btnText}>Preview</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ gap: spacing.sm }}>
+            <View style={csvStyles.summary}>
+              <Text style={{ color: colors.emerald, fontWeight: '700' }}>✓ {preview.valid.length} valid</Text>
+              {preview.errors.length > 0 && (
+                <Text style={{ color: colors.rose, fontWeight: '700' }}>✗ {preview.errors.length} errors</Text>
+              )}
+            </View>
+            {preview.errors.map((e, i) => (
+              <Text key={i} style={csvStyles.errorText}>{e}</Text>
+            ))}
+            {preview.valid.slice(0, 10).map((r, i) => (
+              <View key={i} style={csvStyles.previewRow}>
+                <Text style={[csvStyles.previewType, { color: r.type === 'expense' ? colors.rose : colors.emerald }]}>{r.type}</Text>
+                <Text style={csvStyles.previewDesc} numberOfLines={1}>{r.description}</Text>
+                <Text style={csvStyles.previewAmt}>${r.amount.toFixed(2)}</Text>
+              </View>
+            ))}
+            {preview.valid.length > 10 && <Text style={csvStyles.hint}>...and {preview.valid.length - 10} more</Text>}
+            <TouchableOpacity style={[csvStyles.btn, { opacity: preview.valid.length === 0 ? 0.5 : 1 }]} onPress={handleImport} disabled={preview.valid.length === 0}>
+              <Text style={csvStyles.btnText}>Import {preview.valid.length} Transactions</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={csvStyles.cancelBtn} onPress={() => setPreview(null)}>
+              <Text style={csvStyles.cancelText}>Edit CSV</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const csvStyles = StyleSheet.create({
+  hint: { fontSize: 11, color: colors.textMuted, marginBottom: 4 },
+  label: { fontSize: font.sm, fontWeight: '600', color: colors.textMuted, marginBottom: 6 },
+  textArea: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, fontSize: 12, color: colors.text, backgroundColor: colors.surface, minHeight: 140, textAlignVertical: 'top', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  btn: { backgroundColor: colors.primary, borderRadius: radius.md, padding: 14, alignItems: 'center', marginTop: spacing.sm },
+  btnText: { color: '#fff', fontWeight: '700', fontSize: font.base },
+  cancelBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, alignItems: 'center' },
+  cancelText: { color: colors.textMuted, fontWeight: '600' },
+  summary: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.sm },
+  errorText: { fontSize: 11, color: colors.rose, backgroundColor: '#ffe4e6', padding: 6, borderRadius: radius.sm },
+  previewRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.border },
+  previewType: { fontSize: 10, fontWeight: '700', width: 50 },
+  previewDesc: { flex: 1, fontSize: 12, color: colors.text },
+  previewAmt: { fontSize: 12, fontWeight: '700', color: colors.text },
+});
+
 type LinkType = 'none' | 'credit-card' | 'account';
 
 function ExpenseForm({ onClose }: { onClose: () => void }) {
@@ -88,8 +214,9 @@ function ExpenseForm({ onClose }: { onClose: () => void }) {
 export default function ExpensesScreen() {
   const { transactions, removeTransaction, creditCards, accounts } = useBudgetStore();
   const insets = useSafeAreaInsets();
-  const [adding, setAdding]   = useState(false);
-  const [typeFilter, setTypeF] = useState<'all' | 'expense' | 'deposit'>('all');
+  const [adding, setAdding]     = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [typeFilter, setTypeF]  = useState<'all' | 'expense' | 'deposit'>('all');
   const [catFilter, setCatF]   = useState<'all' | TransactionCategory>('all');
 
   const getLinkedLabel = (t: Transaction) => {
@@ -113,9 +240,14 @@ export default function ExpensesScreen() {
           <Text style={styles.pageTitle}>Expenses</Text>
           <Text style={styles.pageSub}>{transactions.length} total</Text>
         </View>
-        <TouchableOpacity style={styles.addBtn} onPress={() => setAdding(true)}>
-          <Ionicons name="add" size={20} color="#fff" />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity style={[styles.addBtn, { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }]} onPress={() => setImporting(true)}>
+            <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.addBtn} onPress={() => setAdding(true)}>
+            <Ionicons name="add" size={20} color="#fff" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Filter bar */}
@@ -174,6 +306,14 @@ export default function ExpensesScreen() {
           <TouchableOpacity onPress={() => setAdding(false)}><Ionicons name="close" size={24} color={colors.text} /></TouchableOpacity>
         </View>
         <ExpenseForm onClose={() => setAdding(false)} />
+      </Modal>
+
+      <Modal visible={importing} animationType="slide" presentationStyle="pageSheet">
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Import CSV</Text>
+          <TouchableOpacity onPress={() => setImporting(false)}><Ionicons name="close" size={24} color={colors.text} /></TouchableOpacity>
+        </View>
+        <CsvImportModal onClose={() => setImporting(false)} />
       </Modal>
     </View>
   );
