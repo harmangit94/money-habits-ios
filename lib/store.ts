@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import { supabase } from './supabase';
 import type { CreditCard, Account, Transaction, Bill, IncomeEntry } from '@/types';
 
-const uid = () => crypto.randomUUID();
+const uid = () =>
+  'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
 
 const toCard = (r: any): CreditCard => ({
   id: r.id, name: r.name, balance: r.balance,

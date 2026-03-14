@@ -57,7 +57,6 @@ function QuickExpenseForm({ onClose }: { onClose: () => void }) {
             onChangeText={setDesc}
             placeholder="e.g. Woolworths, Coffee"
             placeholderTextColor={colors.textMuted}
-            autoFocus
           />
         </View>
         <View style={formStyles.row}>
