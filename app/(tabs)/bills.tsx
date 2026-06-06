@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Modal, KeyboardAvoidingView, Platform, ActionSheetIOS } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useBudgetStore } from '@/lib/store';
@@ -95,10 +95,77 @@ function urgencyColor(days: number) {
 }
 
 export default function BillsScreen() {
-  const { bills, markBillAsPaid, removeBill } = useBudgetStore();
+  const { bills, markBillAsPaid, creditCards, accounts, removeBill } = useBudgetStore();
   const insets = useSafeAreaInsets();
   const [adding, setAdding] = useState(false);
   const [editingBill, setEditingBill] = useState<(typeof bills)[0] | null>(null);
+
+  function handleMarkPaid(bill: (typeof bills)[0]) {
+    const hasLink = !!(bill.cardId || bill.accountId);
+    if (hasLink) {
+      markBillAsPaid(bill.id);
+      return;
+    }
+
+    // No linked account — prompt to pick one or just mark paid
+    const allOptions = [
+      ...creditCards.map((c) => ({ id: c.id, label: `💳 ${c.name}`, type: 'card' as const })),
+      ...accounts.map((a) => ({ id: a.id, label: `🏦 ${a.name}`, type: 'account' as const })),
+    ];
+
+    if (allOptions.length === 0) {
+      // No accounts at all — just mark paid
+      markBillAsPaid(bill.id);
+      return;
+    }
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          title: `Charge "${bill.name}" to an account?`,
+          options: ['Just Mark Paid', ...allOptions.map((o) => o.label), 'Cancel'],
+          cancelButtonIndex: allOptions.length + 1,
+        },
+        (idx) => {
+          if (idx === 0) {
+            // Just mark paid, no expense
+            markBillAsPaid(bill.id);
+          } else if (idx >= 1 && idx <= allOptions.length) {
+            const chosen = allOptions[idx - 1];
+            // Update bill with linked account then mark paid
+            const { updateBill } = useBudgetStore.getState();
+            if (chosen.type === 'card') {
+              updateBill(bill.id, { cardId: chosen.id, accountId: undefined });
+            } else {
+              updateBill(bill.id, { accountId: chosen.id, cardId: undefined });
+            }
+            // Need a tiny delay so state updates before markBillAsPaid reads it
+            setTimeout(() => markBillAsPaid(bill.id), 50);
+          }
+          // Cancel: do nothing
+        }
+      );
+    } else {
+      // Android: simple Alert
+      Alert.alert(
+        `Charge "${bill.name}"?`,
+        'Select an account to record this expense, or just mark as paid.',
+        [
+          { text: 'Just Mark Paid', onPress: () => markBillAsPaid(bill.id) },
+          ...allOptions.map((o) => ({
+            text: o.label,
+            onPress: () => {
+              const { updateBill } = useBudgetStore.getState();
+              if (o.type === 'card') updateBill(bill.id, { cardId: o.id, accountId: undefined });
+              else updateBill(bill.id, { accountId: o.id, cardId: undefined });
+              setTimeout(() => markBillAsPaid(bill.id), 50);
+            },
+          })),
+          { text: 'Cancel', style: 'cancel' },
+        ]
+      );
+    }
+  }
 
   const sorted = [...bills].sort((a, b) => getNextDueDate(a).getTime() - getNextDueDate(b).getTime());
   const thisWeek = sorted.filter((b) => isThisWeek(getNextDueDate(b), { weekStartsOn: 1 }));
@@ -140,7 +207,7 @@ export default function BillsScreen() {
             </View>
           </View>
           <View style={styles.billActions}>
-            <TouchableOpacity style={styles.paidBtn} onPress={() => markBillAsPaid(bill.id)}>
+            <TouchableOpacity style={styles.paidBtn} onPress={() => handleMarkPaid(bill)}>
               <Ionicons name="checkmark-circle" size={14} color={colors.emerald} />
               <Text style={[styles.paidText, { color: colors.emerald }]}>
                 {hasLink ? 'Paid (auto-expense)' : 'Mark Paid'}
