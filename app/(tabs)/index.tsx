@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ScrollView, View, Text, StyleSheet, TouchableOpacity, Modal, TextInput, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { ScrollView, View, Text, StyleSheet, TouchableOpacity, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, ActionSheetIOS } from 'react-native';
 import { useBudgetStore } from '@/lib/store';
 import { formatCurrency, getNextDueDate, getDaysUntilDue, isThisWeekEntry, getCardGradient, formatDate, CATEGORIES, BILL_FREQUENCIES } from '@/lib/utils';
 import { colors, spacing, radius, font } from '@/lib/theme';
@@ -125,6 +125,149 @@ const formStyles = StyleSheet.create({
   btnText: { color: '#fff', fontWeight: '700', fontSize: font.base },
 });
 
+function WeeklyBudgetCard() {
+  const { transactions, weeklyBudget, setWeeklyBudget } = useBudgetStore();
+  const [editOpen, setEditOpen] = useState(false);
+  const [inputVal, setInputVal] = useState('');
+
+  const thisWeekSpent = transactions
+    .filter((t) => t.type === 'expense' && isThisWeekEntry(t.date))
+    .reduce((s, t) => s + t.amount, 0);
+
+  const remaining = weeklyBudget !== null ? weeklyBudget - thisWeekSpent : null;
+  const pct = weeklyBudget ? Math.min((thisWeekSpent / weeklyBudget) * 100, 100) : 0;
+  const barColor = pct >= 90 ? colors.rose : pct >= 70 ? colors.orange : colors.emerald;
+  const isOver = remaining !== null && remaining < 0;
+
+  function openEdit() {
+    setInputVal(weeklyBudget ? String(weeklyBudget) : '');
+    setEditOpen(true);
+  }
+
+  function save() {
+    const amt = parseFloat(inputVal);
+    if (isNaN(amt) || amt <= 0) {
+      Alert.alert('Invalid amount', 'Please enter a number greater than 0');
+      return;
+    }
+    setWeeklyBudget(amt);
+    setEditOpen(false);
+  }
+
+  function handleLongPress() {
+    if (!weeklyBudget) return;
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { options: ['Edit Budget', 'Remove Budget', 'Cancel'], destructiveButtonIndex: 1, cancelButtonIndex: 2 },
+        (idx) => {
+          if (idx === 0) openEdit();
+          if (idx === 1) setWeeklyBudget(null);
+        }
+      );
+    } else {
+      Alert.alert('Weekly Budget', 'What would you like to do?', [
+        { text: 'Edit', onPress: openEdit },
+        { text: 'Remove', style: 'destructive', onPress: () => setWeeklyBudget(null) },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    }
+  }
+
+  return (
+    <>
+      <TouchableOpacity
+        style={budgetStyles.card}
+        onPress={weeklyBudget ? undefined : openEdit}
+        onLongPress={handleLongPress}
+        activeOpacity={weeklyBudget ? 1 : 0.7}
+      >
+        <View style={budgetStyles.row}>
+          <View style={[budgetStyles.icon, { backgroundColor: '#ede9fe' }]}>
+            <Ionicons name="wallet-outline" size={18} color="#7c3aed" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={budgetStyles.title}>Weekly Budget</Text>
+            {weeklyBudget ? (
+              <Text style={[budgetStyles.sub, isOver && { color: colors.rose }]}>
+                {isOver
+                  ? `Over by ${formatCurrency(Math.abs(remaining!))}`
+                  : `${formatCurrency(remaining!)} remaining`}
+              </Text>
+            ) : (
+              <Text style={[budgetStyles.sub, { color: colors.primary }]}>Tap to set a budget</Text>
+            )}
+          </View>
+          {weeklyBudget && (
+            <TouchableOpacity onPress={openEdit} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="pencil-outline" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {weeklyBudget ? (
+          <>
+            <View style={budgetStyles.track}>
+              <View style={[budgetStyles.fill, { width: `${pct}%` as any, backgroundColor: barColor }]} />
+            </View>
+            <View style={budgetStyles.footer}>
+              <Text style={budgetStyles.footerText}>Spent {formatCurrency(thisWeekSpent)}</Text>
+              <Text style={budgetStyles.footerText}>of {formatCurrency(weeklyBudget)}</Text>
+            </View>
+          </>
+        ) : null}
+      </TouchableOpacity>
+
+      <Modal visible={editOpen} animationType="slide" presentationStyle="pageSheet">
+        <View style={budgetStyles.modalHeader}>
+          <Text style={budgetStyles.modalTitle}>{weeklyBudget ? 'Edit' : 'Set'} Weekly Budget</Text>
+          <TouchableOpacity onPress={() => setEditOpen(false)}>
+            <Ionicons name="close" size={24} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+          <View style={budgetStyles.modalBody}>
+            <Text style={budgetStyles.modalLabel}>Weekly spending limit (AUD)</Text>
+            <TextInput
+              style={budgetStyles.modalInput}
+              value={inputVal}
+              onChangeText={setInputVal}
+              keyboardType="decimal-pad"
+              placeholder="e.g. 500"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Text style={budgetStyles.modalHint}>
+              All expenses this week will count toward this budget. Resets every Monday.
+            </Text>
+            <TouchableOpacity style={budgetStyles.modalBtn} onPress={save}>
+              <Text style={budgetStyles.modalBtnText}>Save Budget</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </>
+  );
+}
+
+const budgetStyles = StyleSheet.create({
+  card:       { backgroundColor: colors.card, borderRadius: radius.lg, padding: spacing.md, shadowColor: '#000', shadowOpacity: 0.04, shadowRadius: 8, elevation: 2 },
+  row:        { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  icon:       { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  title:      { fontSize: font.base, fontWeight: '700', color: colors.text },
+  sub:        { fontSize: font.sm, color: colors.textMuted, marginTop: 1 },
+  track:      { height: 8, backgroundColor: colors.surface, borderRadius: 4, overflow: 'hidden', marginBottom: 6 },
+  fill:       { height: 8, borderRadius: 4 },
+  footer:     { flexDirection: 'row', justifyContent: 'space-between' },
+  footerText: { fontSize: 11, color: colors.textMuted },
+  modalHeader:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border },
+  modalTitle:   { fontSize: font.lg, fontWeight: '700', color: colors.text },
+  modalBody:    { padding: spacing.lg, gap: spacing.md },
+  modalLabel:   { fontSize: font.sm, fontWeight: '600', color: colors.textMuted },
+  modalInput:   { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, fontSize: font.lg, color: colors.text, backgroundColor: colors.surface },
+  modalHint:    { fontSize: 12, color: colors.textMuted, lineHeight: 18 },
+  modalBtn:     { backgroundColor: colors.primary, borderRadius: radius.md, padding: 14, alignItems: 'center' },
+  modalBtnText: { color: '#fff', fontWeight: '700', fontSize: font.base },
+});
+
 export default function Dashboard() {
   const { creditCards, accounts, transactions, bills, incomeEntries } = useBudgetStore();
   const insets = useSafeAreaInsets();
@@ -200,6 +343,9 @@ export default function Dashboard() {
               </View>
             ))}
           </View>
+
+          {/* Weekly Budget */}
+          <WeeklyBudgetCard />
 
           {/* Bills due this week */}
           {billsDueThisWeek.length > 0 && (

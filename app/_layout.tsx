@@ -11,9 +11,10 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   const [checking, setChecking] = useState(true);
   const router = useRouter();
   const segments = useSegments();
-  const { loadFromSupabase, clearLocalState } = useBudgetStore();
+  const { loadFromSupabase, clearLocalState, loadWeeklyBudget } = useBudgetStore();
 
   useEffect(() => {
+    loadWeeklyBudget();
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setChecking(false);

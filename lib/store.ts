@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import { supabase } from './supabase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CreditCard, Account, Transaction, Bill, IncomeEntry } from '@/types';
+
+const BUDGET_KEY = 'weekly_budget';
 
 const uid = () =>
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -39,10 +42,13 @@ interface BudgetStore {
   incomeEntries: IncomeEntry[];
   userId: string | null;
   loading: boolean;
+  weeklyBudget: number | null;
 
   setUserId: (id: string | null) => void;
   loadFromSupabase: (userId: string) => Promise<void>;
   clearLocalState: () => void;
+  loadWeeklyBudget: () => Promise<void>;
+  setWeeklyBudget: (amount: number | null) => Promise<void>;
 
   addCreditCard: (card: Omit<CreditCard, 'id'>) => void;
   updateCreditCard: (id: string, updates: Partial<Omit<CreditCard, 'id'>>) => void;
@@ -68,13 +74,27 @@ interface BudgetStore {
 
 export const useBudgetStore = create<BudgetStore>()((set, get) => ({
   creditCards: [], accounts: [], transactions: [], bills: [], incomeEntries: [],
-  userId: null, loading: false,
+  userId: null, loading: false, weeklyBudget: null,
 
   setUserId: (id) => set({ userId: id }),
 
   clearLocalState: () => set({
     creditCards: [], accounts: [], transactions: [], bills: [], incomeEntries: [], userId: null,
   }),
+
+  loadWeeklyBudget: async () => {
+    const raw = await AsyncStorage.getItem(BUDGET_KEY);
+    set({ weeklyBudget: raw ? parseFloat(raw) : null });
+  },
+
+  setWeeklyBudget: async (amount) => {
+    if (amount === null) {
+      await AsyncStorage.removeItem(BUDGET_KEY);
+    } else {
+      await AsyncStorage.setItem(BUDGET_KEY, String(amount));
+    }
+    set({ weeklyBudget: amount });
+  },
 
   loadFromSupabase: async (userId) => {
     set({ loading: true, userId });
